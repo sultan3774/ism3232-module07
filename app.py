@@ -1,3 +1,6 @@
+# app.py
+# Author: Sultan Ali
+
 import streamlit as st
 
 from agent import SupportChatbot
@@ -5,7 +8,10 @@ from database import (
     all_repairs,
     approve_request,
     create_tables,
+    part_names,
     reject_request,
+    repairs_by_status,
+    set_part_stock,
     waiting_requests,
 )
 from fallback_model import FallbackModel
@@ -14,46 +20,63 @@ from ollama_model import OllamaModel
 from settings import BOT_NAME, DB_FILE, INSTRUCTIONS, MODEL_NAME
 from tools import SpokewellTools
 
+COURSE_MODEL = "Course model, keyword rules if it is down"
+KEYWORDS_ONLY = "Keyword rules only (no AI)"
+
+
+def make_model(choice):
+    if choice == KEYWORDS_ONLY:
+        return KeywordModel()
+    return FallbackModel(OllamaModel(MODEL_NAME), KeywordModel())
+
+
+def show(text):
+    st.markdown(text.replace("$", "\\$"))
+
+
 st.set_page_config(page_title=BOT_NAME)
-st.title(BOT_NAME)
+st.title("Spokewell Bike Repair")
 
 create_tables(DB_FILE)
 
+choice = st.sidebar.radio("Model", [COURSE_MODEL, KEYWORDS_ONLY])
+
+st.sidebar.caption(
+    "If Ollama is not running, keyword rules answer instead. "
+    "They can look things up but cannot file a pickup change."
+)
+
 if "bot" not in st.session_state:
-    model = FallbackModel(
-        OllamaModel(MODEL_NAME),
-        KeywordModel(),
-    )
     st.session_state.bot = SupportChatbot(
         BOT_NAME,
         INSTRUCTIONS,
         SpokewellTools(DB_FILE),
-        model,
+        KeywordModel(),
     )
 
-if "messages" not in st.session_state:
-    st.session_state.messages = []
+bot = st.session_state.bot
+bot.model = make_model(choice)
 
 chat_tab, staff_tab = st.tabs(["Chat", "Staff"])
 
 with chat_tab:
-    for message in st.session_state.messages:
-        with st.chat_message(message["role"]):
-            st.write(message["content"])
+    for message in bot.history:
+        if message["role"] != "tool":
+            with st.chat_message(message["role"]):
+                show(message["content"])
 
-    prompt = st.chat_input("How can we help you?")
+    prompt = st.chat_input("Ask Spoke about a repair, a part, or a pickup change")
 
     if prompt:
-        if st.session_state.bot.needs_human(prompt.lower()):
-            st.warning("Please contact a staff member.")
-        else:
-            reply = st.session_state.bot.respond(prompt)
-
-            st.session_state.messages.append({"role": "user", "content": prompt})
-            st.session_state.messages.append({"role": "assistant", "content": reply})
-            st.rerun()
+        with st.spinner("Spoke is thinking..."):
+            bot.respond(prompt)
+        st.rerun()
 
 with staff_tab:
+    if "notice" in st.session_state:
+        st.success(st.session_state.notice)
+        del st.session_state.notice
+
     st.header("Pending Change Requests")
 
     requests = waiting_requests(DB_FILE)
@@ -63,19 +86,34 @@ with staff_tab:
 
     for request in requests:
         number = request["number"]
-        st.write(request)
 
-        col1, col2 = st.columns(2)
+        text_col, approve_col, reject_col = st.columns([4, 1, 1])
 
-        with col1:
-            if st.button("Approve", key=f"approve_{number}"):
-                approve_request(DB_FILE, number)
-                st.rerun()
+        text_col.text(
+            f"Request {number}: {request['ticket_id']} to {request['new_value']}"
+        )
 
-        with col2:
-            if st.button("Reject", key=f"reject_{number}"):
-                reject_request(DB_FILE, number)
-                st.rerun()
+        if approve_col.button("Approve", key=f"approve_{number}"):
+            st.session_state.notice = approve_request(DB_FILE, number)
+            st.rerun()
+
+        if reject_col.button("Reject", key=f"reject_{number}"):
+            st.session_state.notice = reject_request(DB_FILE, number)
+            st.rerun()
 
     st.header("All Repairs")
     st.dataframe(all_repairs(DB_FILE))
+
+    st.header("Repairs by Status")
+    st.dataframe(repairs_by_status(DB_FILE))
+
+    st.header("Update Part Stock")
+
+    with st.form("restock"):
+        name = st.selectbox("Part", part_names(DB_FILE))
+        stock = st.number_input("New stock", min_value=0, step=1)
+
+        if st.form_submit_button("Save"):
+            set_part_stock(DB_FILE, name, int(stock))
+            st.session_state.notice = f"The {name} now has {int(stock)} in stock."
+            st.rerun()
