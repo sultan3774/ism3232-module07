@@ -65,11 +65,28 @@ with chat_tab:
             with st.chat_message(message["role"]):
                 show(message["content"])
 
-    prompt = st.chat_input("Ask Spoke about a repair, a part, or a pickup change")
+    prompt = st.chat_input(
+        "Ask Spoke about a repair, a part, or a pickup change"
+    )
 
     if prompt:
         with st.spinner("Spoke is thinking..."):
-            bot.respond(prompt)
+            if bot.needs_human(prompt):
+                reply = bot.respond(prompt)
+                bot.history.append(
+                    {
+                        "role": "user",
+                        "content": "[Sensitive message hidden]",
+                    }
+                )
+                bot.history.append(
+                    {
+                        "role": "assistant",
+                        "content": reply,
+                    }
+                )
+            else:
+                bot.respond(prompt)
         st.rerun()
 
 with staff_tab:

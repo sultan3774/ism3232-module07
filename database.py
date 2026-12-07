@@ -142,3 +142,13 @@ def set_part_stock(db_file, name, stock):
         "UPDATE parts SET stock = ? WHERE name = ?",
         (stock, name),
     )
+
+def reset_database(db_file):
+    """Reset the database to its original sample data."""
+    conn = sqlite3.connect(db_file)
+    conn.execute("DROP TABLE IF EXISTS change_requests")
+    conn.execute("DROP TABLE IF EXISTS parts")
+    conn.execute("DROP TABLE IF EXISTS repairs")
+    conn.commit()
+    conn.close()
+    create_tables(db_file)
